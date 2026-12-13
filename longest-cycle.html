@@ -1,0 +1,155 @@
+<title>Longest cycle visualizer</title>
+<meta name="claude:search" content="Interactive graph visualizer for the Longest Cycle in a directed graph problem, where each vertex has at most one outgoing edge. Enter an adjacency list and step or play through the walk to see visit order, cycles and the answer. Also known as a functional graph cycle finder.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* layout: input on top, graph beside the state panel, stacked on phones */
+:root{--bg:#eef2f4;--panel:#fff;--fg:#14252d;--mute:#5a6e78;--line:#c9d5da;--accent:#0b7285;--walk:#e8a200;--cycle:#d6336c;--done:#aebcc3;--on:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1a1f;--panel:#17262d;--fg:#e3eef2;--mute:#92a8b2;--line:#2c424c;--accent:#3bc9db;--walk:#ffc43d;--cycle:#ff6b9d;--done:#4b626c;--on:#08151a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1a1f;--panel:#17262d;--fg:#e3eef2;--mute:#92a8b2;--line:#2c424c;--accent:#3bc9db;--walk:#ffc43d;--cycle:#ff6b9d;--done:#4b626c;--on:#08151a;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:15px/1.5 Inter,system-ui,sans-serif}
+main{max-width:960px;margin:auto;padding-block:24px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:16px}
+h1{font:600 28px/1.2 "Space Grotesk",sans-serif;margin:0}
+p{margin:0}.mute{color:var(--mute)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input[type=text]{flex:1 1 240px;min-width:0;font:14px "JetBrains Mono",monospace;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg)}
+button{font:600 14px Inter,sans-serif;padding:8px 14px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--fg);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.cols{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px;align-items:start}
+@media(max-width:700px){.cols{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;display:grid;gap:12px;min-width:0}
+svg{width:100%;height:auto;display:block}
+.ans{font:600 40px/1 "Space Grotesk",sans-serif;color:var(--cycle)}
+.cells{display:flex;flex-wrap:wrap;gap:4px}
+.cell{font:600 13px "JetBrains Mono",monospace;text-align:center;min-width:32px;border:2px solid var(--line);border-radius:4px;padding:2px 4px}
+.cell small{display:block;font-weight:400;color:var(--mute)}
+#msg{min-height:4.5em}
+#err{color:var(--cycle)}
+.key span{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mute)}
+.key i{width:10px;height:10px;border-radius:50%;display:inline-block}
+</style>
+<main>
+<div><h1>Longest cycle visualizer</h1><p class="mute">Har vertex ka zyada se zyada ek outgoing edge. Raasta follow karo, cycle pakdo.</p></div>
+<div class="row">
+  <input id="adj" type="text" aria-label="Adjacency list" spellcheck="false">
+  <button id="load">Graph banao</button>
+  <button data-ex="[[5],[0],[4],[1],[6],[6],[3]]">Example 1</button>
+  <button data-ex="[[1],[2],[3],[0],[1],[4],[2],[6]]">Example 2</button>
+  <button data-ex="[[1],[2],[],[1]]">No cycle</button>
+</div>
+<p id="err" role="alert"></p>
+<div class="cols">
+  <div class="panel">
+    <svg id="g" viewBox="0 0 440 440" role="img" aria-label="Directed graph"></svg>
+    <div class="row key"><span><i style="background:var(--walk)"></i>current walk</span><span><i style="background:var(--done)"></i>purana walk</span><span><i style="background:var(--cycle)"></i>sabse lambi cycle</span></div>
+  </div>
+  <div class="panel">
+    <div><div class="mute">Longest cycle abhi tak</div><div class="ans" id="best"></div></div>
+    <p id="msg" aria-live="polite"></p>
+    <div class="row"><button id="prev">Peeche</button><button id="next" class="primary">Agla step</button><button id="play">Play</button><button id="reset">Reset</button></div>
+    <p class="mute" id="count"></p>
+    <div><div class="mute">order[] (0 matlab unvisited)</div><div class="cells" id="order"></div></div>
+  </div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let adj,pos,steps,k=0,timerId=null;
+
+function solve(adj){
+  const n=adj.length,order=Array(n).fill(0),out=[];let t=1,best=-1,cyc=[];
+  const snap=(msg,walk=[],cur=-1)=>out.push({order:[...order],walk:[...walk],cur,best,cyc:[...cyc],msg});
+  snap("Shuru karte hain. Saare vertex unvisited hain.");
+  for(let i=0;i<n;i++){
+    if(order[i])continue;
+    const start=t,walk=[];let u=i;
+    while(u!==-1&&!order[u]){
+      order[u]=t++;walk.push(u);
+      snap(`Vertex ${u} visit kiya, order[${u}] = ${order[u]}.`+(walk.length===1?` Yahan se naya walk (start = ${start}).`:""),walk,u);
+      u=adj[u].length?adj[u][0]:-1;
+    }
+    if(u===-1)snap("Aage koi edge nahi. Dead end, koi cycle nahi.",walk);
+    else if(order[u]>=start){
+      const len=t-order[u],c=walk.slice(walk.indexOf(u));
+      const better=len>best;if(better){best=len;cyc=c;}
+      snap(`Vertex ${u} isi walk mein dikh chuka hai. Cycle mili: ${[...c,u].join(" → ")}. Length = ${t} − ${order[u]} = ${len}.`+(better?" Naya best.":""),walk,u);
+    }else snap(`Vertex ${u} pehle wale walk ka hai (order ${order[u]} < start ${start}). Nayi cycle nahi.`,walk,u);
+  }
+  snap(best<0?"Ho gaya. Graph mein cycle nahi hai, answer -1.":`Ho gaya. Answer = ${best}.`);
+  return out;
+}
+
+// circle par vertices ko traversal order mein rakhte hain taaki cycles saaf dikhen
+function layout(adj){
+  const seen=new Set(),seq=[];
+  adj.forEach((_,i)=>{let u=i;while(u!==undefined&&!seen.has(u)){seen.add(u);seq.push(u);u=adj[u][0];}});
+  const p=[],n=seq.length;
+  seq.forEach((v,i)=>{const a=-Math.PI/2+2*Math.PI*i/n,R=n===1?0:165;p[v]={x:220+R*Math.cos(a),y:220+R*Math.sin(a),a};});
+  return p;
+}
+
+function draw(){
+  const s=steps[k],n=adj.length,r=n>16?12:18;
+  const inCyc=new Set(s.cyc),walk=new Set(s.walk);
+  const col=v=>walk.has(v)?"var(--walk)":inCyc.has(v)?"var(--cycle)":s.order[v]?"var(--done)":"var(--line)";
+  let edges="",nodes="";
+  adj.forEach((e,u)=>{
+    if(!e.length)return;
+    const v=e[0],a=pos[u],b=pos[v];
+    const hot=inCyc.has(u)&&s.cyc[(s.cyc.indexOf(u)+1)%s.cyc.length]===v;
+    const c=hot?"var(--cycle)":walk.has(u)?"var(--walk)":s.order[u]?"var(--done)":"var(--line)";
+    let d,tip,from;
+    if(u===v){
+      const ox=Math.cos(a.a),oy=Math.sin(a.a),P=(f,g)=>({x:a.x+ox*f-oy*g,y:a.y+oy*f+ox*g});
+      const p0=P(r*.7,-r*.7),c1=P(r*2.6,-r*1.6),c2=P(r*2.6,r*1.6);tip=P(r*.75,r*.75);from=c2;
+      d=`M${p0.x} ${p0.y}C${c1.x} ${c1.y} ${c2.x} ${c2.y} ${tip.x} ${tip.y}`;
+    }else{
+      const dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy),bend=adj[v][0]===u?22:8;
+      const m={x:(a.x+b.x)/2-dy/L*bend,y:(a.y+b.y)/2+dx/L*bend};
+      const toward=(p,q,dist)=>{const l=Math.hypot(q.x-p.x,q.y-p.y);return{x:p.x+(q.x-p.x)/l*dist,y:p.y+(q.y-p.y)/l*dist}};
+      const p0=toward(a,m,r);tip=toward(b,m,r+1);from=m;
+      d=`M${p0.x} ${p0.y}Q${m.x} ${m.y} ${tip.x} ${tip.y}`;
+    }
+    const ang=Math.atan2(tip.y-from.y,tip.x-from.x),h=w=>`${tip.x-9*Math.cos(ang+w)},${tip.y-9*Math.sin(ang+w)}`;
+    edges+=`<path d="${d}" fill="none" stroke="${c}" stroke-width="${hot?3.5:2}"/><polygon points="${tip.x},${tip.y} ${h(.45)} ${h(-.45)}" fill="${c}"/>`;
+  });
+  pos.forEach((p,v)=>{
+    nodes+=`<circle cx="${p.x}" cy="${p.y}" r="${r}" fill="var(--panel)" stroke="${col(v)}" stroke-width="${s.cur===v?7:3}"/><text x="${p.x}" y="${p.y}" text-anchor="middle" dominant-baseline="central" fill="var(--fg)" font-family="JetBrains Mono,monospace" font-weight="600" font-size="${r*.8}">${v}</text>`;
+  });
+  $("g").innerHTML=edges+nodes;
+  $("order").innerHTML=s.order.map((o,v)=>`<div class="cell" style="border-color:${col(v)}"><small>${v}</small>${o}</div>`).join("");
+  $("best").textContent=s.best;
+  $("msg").textContent=s.msg;
+  $("count").textContent=`Step ${k} / ${steps.length-1}`;
+  $("prev").disabled=k===0;
+  $("next").disabled=k===steps.length-1;
+}
+function stop(){clearInterval(timerId);timerId=null;$("play").textContent="Play";}
+function load(start){
+  stop();
+  try{
+    const a=JSON.parse($("adj").value);
+    if(!Array.isArray(a)||!a.length||a.length>30)throw"1 se 30 vertices do.";
+    if(!a.every(e=>Array.isArray(e)&&e.length<=1&&e.every(v=>Number.isInteger(v)&&v>=0&&v<a.length)))
+      throw`Har entry [] ya [v] honi chahiye, jahan v 0 se ${a.length-1} tak ho.`;
+    adj=a;pos=layout(a);steps=solve(a);k=start==="cycle"?Math.max(0,steps.findIndex(s=>s.best>0)):0;
+    $("err").textContent="";draw();
+  }catch(e){$("err").textContent=typeof e==="string"?e:"Format aise likho: [[1],[2],[0]]";}
+}
+$("load").onclick=()=>load();
+$("adj").onkeydown=e=>{if(e.key==="Enter")load();};
+document.querySelectorAll("[data-ex]").forEach(b=>b.onclick=()=>{$("adj").value=b.dataset.ex;load();});
+$("next").onclick=()=>{stop();if(k<steps.length-1)k++;draw();};
+$("prev").onclick=()=>{stop();if(k>0)k--;draw();};
+$("reset").onclick=()=>{stop();k=0;draw();};
+$("play").onclick=()=>{
+  if(timerId)return stop();
+  if(k===steps.length-1)k=0;
+  draw();$("play").textContent="Pause";
+  timerId=setInterval(()=>{k++;draw();if(k>=steps.length-1)stop();},900);
+};
+$("adj").value="[[5],[0],[4],[1],[6],[6],[3]]";
+load("cycle");
+</script>
